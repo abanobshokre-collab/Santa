@@ -58,8 +58,8 @@ async function syncToFirebase(force){
     if(!force){
       let snap=await fdb.ref('santaDB').once('value'); let d=snap.val();
       if(d && Array.isArray(d.users)){
-        let map={}; d.users.forEach(u=>map[u.id]=u);
-        (DB.users||[]).forEach(u=>{
+        DB.deletedIds=[...new Set([...(d.deletedIds||[]),...(DB.deletedIds||[])])]; let map={}; d.users.forEach(u=>{if(!DB.deletedIds.includes(u.id)) map[u.id]=u;});
+        (DB.users||[]).forEach(u=>{ if(DB.deletedIds.includes(u.id)) return;
           let old=map[u.id];
           if(old && old.spun && !u.spun){ u.spun=true; u.recipientId=old.recipientId; u.recipientName=old.recipientName; }
           map[u.id]=u;
@@ -68,13 +68,10 @@ async function syncToFirebase(force){
         localStorage.setItem('santaDB2',JSON.stringify(DB));
       }
     }
-    await fdb.ref('santaDB').set({users: DB.users||[], openAt: DB.openAt||'', isOpen: !!DB.isOpen, regIsOpen: DB.regIsOpen!==false, regOpenAt: DB.regOpenAt||'', regCloseAt: DB.regCloseAt||''});
+    await fdb.ref('santaDB').set({users: DB.users||[], openAt: DB.openAt||'', isOpen: !!DB.isOpen, regIsOpen: DB.regIsOpen!==false, regOpenAt: DB.regOpenAt||'', regCloseAt: DB.regCloseAt||'', deletedIds: DB.deletedIds||[]});
   } catch(e){ console.log('sync error', e); }
 }
-async function deleteFromFirebase(id){
-  if(!fdb) return;
-  try { await syncToFirebase(); } catch(e){}
-}
+async function deleteFromFirebase(id){ return; }
 function setOnline(ok){let el=document.getElementById('online-bar');if(!el)return;if(ok){el.classList.remove('off');el.innerHTML='<span class="online-dot"></span> 🟢 متصل أونلاين - السيرفر شغال ✅';}else{el.classList.add('off');el.innerHTML='<span class="online-dot"></span> 🔴 مش متصل - شغال أوفلاين';}}
 async function loadFromFirebase(){
   if(!fdb){ setOnline(false); return; }
@@ -88,6 +85,7 @@ async function loadFromFirebase(){
       DB.regIsOpen = d.regIsOpen!==false;
       DB.regOpenAt = d.regOpenAt || '';
       DB.regCloseAt = d.regCloseAt || '';
+      DB.deletedIds = d.deletedIds || [];
       localStorage.setItem('santaDB2', JSON.stringify(DB));
     }
     setOnline(true);
@@ -105,6 +103,7 @@ function listenFirebase(){
     if((d.regIsOpen!==false) !== (DB.regIsOpen!==false)){ DB.regIsOpen = d.regIsOpen!==false; changed = true; }
     if((d.regOpenAt||'') !== (DB.regOpenAt||'')){ DB.regOpenAt = d.regOpenAt||''; changed = true; }
     if((d.regCloseAt||'') !== (DB.regCloseAt||'')){ DB.regCloseAt = d.regCloseAt||''; changed = true; }
+    if(JSON.stringify(d.deletedIds||[]) !== JSON.stringify(DB.deletedIds||[])){ DB.deletedIds = d.deletedIds||[]; DB.users=(DB.users||[]).filter(u=>!DB.deletedIds.includes(u.id)); changed = true; }
     if(changed) localStorage.setItem('santaDB2', JSON.stringify(DB));
   });
 }
@@ -198,7 +197,7 @@ function clearFilters(){['f-name','f-phone','f-age','f-user','f-recv','search'].
 function renderAdmin(){let q=(document.getElementById('search').value||'').toLowerCase();let users=DB.users.filter(x=>(x.name+x.user).toLowerCase().includes(q));users=users.filter(x=>(!getF('f-name')||x.name.toLowerCase().includes(getF('f-name')))&&(!getF('f-gender')||x.gender===document.getElementById('f-gender').value)&&(!getF('f-phone')||String(x.phone).includes(getF('f-phone')))&&(!getF('f-age')||String(x.age)===getF('f-age'))&&(!getF('f-user')||x.user.toLowerCase().includes(getF('f-user')))&&(!getF('f-spun')||(getF('f-spun')==='1')===!!x.spun)&&(!getF('f-recv')||(x.recipientName||'').toLowerCase().includes(getF('f-recv'))));users.sort((a,b)=>{let av=a[sortKey],bv=b[sortKey];if(sortKey==='age'){av=Number(av||0);bv=Number(bv||0);}else{av=String(av||'');bv=String(bv||'');}if(av<bv)return -1*sortDir;if(av>bv)return 1*sortDir;return 0;});['name','gender','phone','age','user','spun','recipientName'].forEach(k=>{let el=document.getElementById('s-'+k);if(el)el.textContent=(sortKey===k?(sortDir===1?'▲':'▼'):'');});let boys=DB.users.filter(x=>x.gender==='ولد'),girls=DB.users.filter(x=>x.gender==='بنت');document.getElementById('stats').innerHTML='<div><b>'+DB.users.length+'</b>إجمالي</div><div><b>'+boys.length+'</b>ولد 👦</div><div><b>'+girls.length+'</b>بنت 👧</div><div><b>'+boys.filter(x=>x.spun).length+'</b>ولاد لفوا</div><div><b>'+boys.filter(x=>!x.spun).length+'</b>ولاد لسه</div><div><b>'+girls.filter(x=>x.spun).length+'</b>بنات لفوا</div><div><b>'+girls.filter(x=>!x.spun).length+'</b>بنات لسه</div><div><b>'+DB.users.filter(x=>x.spun).length+'</b>لفوا</div><div><b>'+DB.users.filter(x=>!x.spun).length+'</b>لسه</div>';document.getElementById('adm-status').textContent='الحالة: '+(isOpen()?'مفتوحة ✅':'مقفولة 🔒');updateRegStatus();document.getElementById('tbody').innerHTML=users.map(x=>'<tr><td><b>'+x.name+'</b></td><td>'+x.gender+'</td><td dir="ltr">'+x.phone+'</td><td>'+x.age+'</td><td>'+x.user+'</td><td>'+(x.spun?'✅ لف':'⏳ لسه')+'</td><td><b>'+(x.recipientName||'-')+'</b></td><td><div class="row"><button class="btn3" onclick="startEdit('+x.id+')">تعديل</button><button class="btn" onclick="delUser('+x.id+')">مسح</button><button class="btn2" onclick="adminAssignOne('+x.id+')">تحديد صاحب الهدية</button><button class="btnG" onclick="resetSpin('+x.id+')">إعادة اللفة</button></div></td></tr>').join('');let opts=DB.users.map(x=>'<option value="'+x.id+'">'+x.name+' ('+x.gender+')</option>').join('');document.getElementById('m-giver').innerHTML=opts;document.getElementById('m-recv').innerHTML=opts;}
 function startEdit(id){editId=id;let u=DB.users.find(x=>x.id===id);document.getElementById('e-name').value=u.name;document.getElementById('e-phone').value=u.phone;document.getElementById('e-age').value=u.age;document.getElementById('edit-box').classList.remove('hidden');}
 function saveEdit(){let u=DB.users.find(x=>x.id===editId);u.name=document.getElementById('e-name').value;u.phone=document.getElementById('e-phone').value;u.age=document.getElementById('e-age').value;save();renderAdmin();alert('تم التعديل');}
-function delUser(id){let u=DB.users.find(x=>x.id===id);if(!confirm('تمسح '+u.name+'؟'))return;deleteFromFirebase(id);DB.users=DB.users.filter(x=>x.id!==id);DB.users.forEach(x=>{if(x.recipientId===id){x.recipientId=null;x.recipientName='';x.spun=false;}});save(true);renderAdmin();}
+function delUser(id){let u=DB.users.find(x=>x.id===id);if(!confirm('تمسح '+u.name+'؟'))return;DB.deletedIds=[...new Set([...(DB.deletedIds||[]),id])];DB.users=DB.users.filter(x=>x.id!==id);DB.users.forEach(x=>{if(x.recipientId===id){x.recipientId=null;x.recipientName='';x.spun=false;}});save(true);renderAdmin();}
 function resetSpin(id){let u=DB.users.find(x=>x.id===id);u.spun=false;u.recipientId=null;u.recipientName='';save(true);renderAdmin();}
 function doAssign(g,r){let gg=DB.users.find(x=>x.id==g),rr=DB.users.find(x=>x.id==r);if(!gg||!rr)return 'اختار الطرفين';if(gg.id===rr.id)return 'مينفعش لنفسه';if(gg.spun)return gg.name+' اتحددله قبل كده';if(DB.users.some(x=>x.recipientId===rr.id))return rr.name+' اتاخد قبل كده';gg.recipientId=rr.id;gg.recipientName=rr.name;gg.spun=true;save();return 'تم ✅ '+gg.name+' هيجيب لـ '+rr.name;}
 function manualAssign(){let m=doAssign(document.getElementById('m-giver').value,document.getElementById('m-recv').value);document.getElementById('m-msg').textContent=m;renderAdmin();}
